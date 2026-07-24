@@ -23,7 +23,6 @@ use embassy_time::Duration;
 
 use rs_matter::crypto::Crypto;
 use rs_matter::dm::clusters::basic_info::BasicInfoConfig;
-use rs_matter::dm::clusters::decl::basic_information::StartUp;
 use rs_matter::dm::clusters::dev_att::DeviceAttestation;
 use rs_matter::dm::clusters::gen_diag::NetifDiag;
 use rs_matter::dm::clusters::net_comm::{NetCtl, Networks};
@@ -230,6 +229,7 @@ pub type MatterStackInteractionModel<'a, C, H, K, RN, NC> = InteractionModel<
     K,
     RN,
     NC,
+    (),
     MAX_SUBSCRIPTIONS,
     EVENTS_RINGBUF_SIZE,
 >;
@@ -661,8 +661,6 @@ where
         // Reset the Matter transport buffers and all sessions first
         // self.matter().reset_transport()?;
 
-        self.emit_startup_event(im);
-
         let mut responder = pin!(self.run_responder(im));
         let mut im_job = pin!(im.run());
 
@@ -684,34 +682,10 @@ where
         // Reset the Matter transport buffers and all sessions first
         // self.matter().reset_transport()?;
 
-        self.emit_startup_event(im);
-
         let mut responder = pin_alloc!(self.bump, self.run_responder_with_bump(im));
         let mut im_job = pin!(im.run());
 
         select(&mut responder, &mut im_job).coalesce().await
-    }
-
-    /// Emit `BasicInformation::StartUp` on the root endpoint, as required
-    /// by Matter 1.5.1 Core §11.1.6.1 (SHALL).
-    fn emit_startup_event<C, H, K, RN, NC>(
-        &self,
-        im: &MatterStackInteractionModel<'_, C, H, K, RN, NC>,
-    ) where
-        C: Crypto,
-        H: DataModel,
-        K: KvBlobStoreAccess,
-        RN: Networks,
-        NC: NetCtl + WirelessDiag + NetChangeNotif,
-    {
-        let sw_ver = self.matter().dev_det().sw_ver;
-        match StartUp::emit_for(im, 0, |b| b.software_version(sw_ver)?.end()) {
-            Ok(event_number) => info!(
-                "BasicInformation::StartUp emitted (sw_ver={}, event_number={})",
-                sw_ver, event_number,
-            ),
-            Err(e) => warn!("Failed to emit BasicInformation::StartUp: {:?}", e),
-        }
     }
 
     async fn run_responder<C, H, K, RN, NC>(

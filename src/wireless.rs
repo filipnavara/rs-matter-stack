@@ -8,8 +8,11 @@ use rs_matter::dm::clusters::gen_diag::NetifDiag;
 use rs_matter::dm::clusters::net_comm::{self, NetCtlError, NetworkType, WirelessCreds};
 use rs_matter::dm::clusters::wifi_diag::WirelessDiag;
 use rs_matter::dm::clusters::{thread_diag, wifi_diag};
-use rs_matter::dm::networks::wireless::{NetCtlState, WirelessNetwork, WirelessNetworks};
+use rs_matter::dm::networks::wireless::{
+    NetCtlState, NoopWirelessNetCtl, WirelessNetwork, WirelessNetworks,
+};
 use rs_matter::dm::networks::NetChangeNotif;
+use rs_matter::dm::DataModel;
 use rs_matter::error::Error;
 use rs_matter::pairing::DiscoveryCapabilities;
 use rs_matter::persist::KvBlobStore;
@@ -467,19 +470,22 @@ where
     E: Embedding,
 {
     /// Reset the Matter instance to the factory defaults by removing all fabrics and basic info settings
-    pub async fn reset<S>(&mut self, store: S) -> Result<(), Error>
+    pub async fn reset<C, H, S>(&mut self, crypto: C, handler: H, store: S) -> Result<(), Error>
     where
+        C: Crypto,
+        H: DataModel,
         S: KvBlobStore,
     {
         let kv = self.matter.kv(store);
+        let im = self.im(
+            crypto,
+            handler,
+            &kv,
+            NoopWirelessNetCtl::new(NetworkType::Ethernet),
+        );
 
-        self.matter.reset_persist(&kv).await?;
-
-        // Reset the events counter and the wireless networks store so we don't
-        // carry stale state across a factory reset (Matter Core spec R1.5.1,
-        // §7.14.1.1 for the events watermark; the networks store holds the
-        // commissioned Wifi/Thread credentials).
-        self.state.reset_persist(&kv).await?;
+        self.matter.factory_reset(&kv)?;
+        im.factory_reset().await?;
 
         Ok(())
     }
@@ -491,12 +497,7 @@ where
     {
         let kv = self.matter.kv(store);
 
-        self.matter.load_persist(&kv).await?;
-
-        // Restore the events counter (so EventNumber stays monotonic across
-        // restarts - Matter Core spec R1.5.1, §7.14.1.1 SHALL) and the wireless
-        // networks store, both in one call.
-        self.state.load_persist(&kv).await?;
+        self.matter.startup(&kv)?;
 
         Ok(())
     }

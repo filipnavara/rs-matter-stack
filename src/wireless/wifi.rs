@@ -10,7 +10,6 @@ use rs_matter::dm::clusters::gen_diag::GenDiag;
 use rs_matter::dm::clusters::gen_diag::NetifDiag;
 use rs_matter::dm::clusters::net_comm::{NetCtl, NetCtlStatus, NetworkType};
 use rs_matter::dm::clusters::sw_diag::SwDiag;
-use rs_matter::dm::clusters::time_sync::TimeSync;
 use rs_matter::dm::clusters::wifi_diag::WifiDiag;
 use rs_matter::dm::endpoints::{wifi_sys_handler, WifiSysHandler, ROOT_ENDPOINT_ID};
 use rs_matter::dm::networks::wireless::{self, NetCtlWithStatusImpl, NoopWirelessNetCtl};
@@ -236,8 +235,7 @@ where
                     WirelessNetCtl::<<W as Wifi>::NetCtl<'_>>::Commissioning(NetworkType::Wifi),
                 );
 
-                let sys =
-                    self.root_handler(&false, &(), &(), &net_ctl, &(), &(), crypto.weak_rand()?);
+                let sys = self.root_handler(&false, &(), &(), &net_ctl, &(), crypto.weak_rand()?);
                 let combined = ChainedHandler::new(
                     EpClMatcher::new(Some(ROOT_ENDPOINT_ID), None),
                     sys,
@@ -280,7 +278,6 @@ where
         gen_diag: &'a dyn GenDiag,
         netif_diag: &'a dyn NetifDiag,
         net_ctl: &'a C,
-        time_sync: &'a dyn TimeSync,
         sw_diag: &'a dyn SwDiag,
         rand: impl RngCore + Copy,
     ) -> WifiSysHandler<'a, &'a C>
@@ -292,7 +289,6 @@ where
             gen_diag,
             netif_diag,
             net_ctl,
-            time_sync,
             sw_diag,
             net_ctl,
             rand,
@@ -508,15 +504,9 @@ where
             WirelessNetCtl::<Q>::Commissioning(NetworkType::Wifi),
         );
 
-        let sys = self.stack.root_handler(
-            &false,
-            &(),
-            &(),
-            &net_ctl,
-            &(),
-            &(),
-            self.crypto.weak_rand()?,
-        );
+        let sys =
+            self.stack
+                .root_handler(&false, &(), &(), &net_ctl, &(), self.crypto.weak_rand()?);
         let combined = ChainedHandler::new(
             EpClMatcher::new(Some(ROOT_ENDPOINT_ID), None),
             sys,
@@ -528,6 +518,7 @@ where
         let im = self
             .stack
             .im(&self.crypto, (&self.handler, combined), &self.kv, &net_ctl);
+        im.startup().await?;
 
         let mut btp_task = pin!(self.stack.run_btp(&self.crypto, peripheral));
 
@@ -573,7 +564,6 @@ where
             &netif,
             &net_ctl_s,
             &(),
-            &(),
             self.crypto.weak_rand()?,
         );
         let combined = ChainedHandler::new(
@@ -589,6 +579,7 @@ where
             &self.kv,
             &net_ctl_s,
         );
+        im.startup().await?;
 
         let stack = &self.stack;
 
@@ -671,7 +662,6 @@ where
             &netif,
             &net_ctl_s,
             &(),
-            &(),
             self.crypto.weak_rand()?,
         );
         let combined = ChainedHandler::new(
@@ -688,6 +678,7 @@ where
             &self.kv,
             &net_ctl_s,
         );
+        im.startup().await?;
 
         let stack = &self.stack;
         let bump = &stack.bump;

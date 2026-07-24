@@ -7,7 +7,6 @@ use rs_matter::dm::clusters::gen_comm::CommPolicy;
 use rs_matter::dm::clusters::gen_diag::{GenDiag, NetifDiag};
 use rs_matter::dm::clusters::net_comm::{DummyNetworks, NetworkType};
 use rs_matter::dm::clusters::sw_diag::SwDiag;
-use rs_matter::dm::clusters::time_sync::TimeSync;
 use rs_matter::dm::endpoints::{eth_sys_handler, EthSysHandler, ROOT_ENDPOINT_ID};
 use rs_matter::dm::networks::wireless::NoopWirelessNetCtl;
 use rs_matter::dm::networks::NetChangeNotif;
@@ -184,26 +183,29 @@ where
         comm_policy: &'a dyn CommPolicy,
         gen_diag: &'a dyn GenDiag,
         netif_diag: &'a dyn NetifDiag,
-        time_sync: &'a dyn TimeSync,
         sw_diag: &'a dyn SwDiag,
         rand: impl RngCore + Copy,
     ) -> EthSysHandler<'a> {
-        eth_sys_handler(comm_policy, gen_diag, netif_diag, time_sync, sw_diag, rand)
+        eth_sys_handler(comm_policy, gen_diag, netif_diag, sw_diag, rand)
     }
 
     /// Reset the Matter instance to the factory defaults by removing all fabrics and basic info settings
-    pub async fn reset<S>(&mut self, store: S) -> Result<(), Error>
+    pub async fn reset<C, H, S>(&mut self, crypto: C, handler: H, store: S) -> Result<(), Error>
     where
+        C: Crypto,
+        H: DataModel,
         S: KvBlobStore,
     {
         let kv = self.matter.kv(store);
+        let im = self.im(
+            crypto,
+            handler,
+            &kv,
+            NoopWirelessNetCtl::new(NetworkType::Ethernet),
+        );
 
-        self.matter.reset_persist(&kv).await?;
-
-        // Reset the events counter (and the - no-op for Ethernet - networks store)
-        // so we don't carry a stale watermark across a factory reset
-        // (Matter Core spec R1.5.1, §7.14.1.1).
-        self.state.reset_persist(&kv).await?;
+        self.matter.factory_reset(&kv)?;
+        im.factory_reset().await?;
 
         Ok(())
     }
@@ -215,12 +217,7 @@ where
     {
         let kv = self.matter.kv(store);
 
-        self.matter.load_persist(&kv).await?;
-
-        // Restore the events counter (and the - no-op for Ethernet - networks
-        // store) so EventNumber stays monotonic across restarts
-        // (Matter Core spec R1.5.1, §7.14.1.1 SHALL).
-        self.state.load_persist(&kv).await?;
+        self.matter.startup(&kv)?;
 
         Ok(())
     }
@@ -393,7 +390,7 @@ where
         // the `Metadata` provider (`(M, H)` form for `InteractionModel::new`).
         let sys = self
             .stack
-            .root_handler(&false, &(), &netif, &(), &(), self.crypto.weak_rand()?);
+            .root_handler(&false, &(), &netif, &(), self.crypto.weak_rand()?);
         let combined = ChainedHandler::new(
             EpClMatcher::new(Some(ROOT_ENDPOINT_ID), None),
             sys,
@@ -407,6 +404,7 @@ where
             &self.kv,
             NoopWirelessNetCtl::new(NetworkType::Ethernet),
         );
+        im.startup().await?;
 
         let mut net_task = pin_alloc!(
             self.stack.bump,
